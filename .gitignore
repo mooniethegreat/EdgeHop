@@ -1,0 +1,21 @@
+# Local configuration, checkpoints and generated files
+/storage.json
+/CHECKPOINT.sha256
+/Installers/
+/out/
+/build/
+/scratch/
+/dist/
+*.syso
+*.exe
+*.app/
+*.zip
+*.log
+*.der
+*.key
+*.pem
+*.pfx
+*.p12
+.env*
+.DS_Store
+Thumbs.db
