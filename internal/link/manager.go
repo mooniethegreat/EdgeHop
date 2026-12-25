@@ -18,7 +18,7 @@ const Port = "43186"
 var (
 	errPermission = errors.New("Allow Accessibility on the Mac")
 	errIdentity   = errors.New("Device identity changed. Check both devices before forgetting a pair")
-	errProtocol   = errors.New("Incompatible EdgeHop version")
+	errProtocol   = errors.New("Update both computers to EdgeHop 0.2.0")
 	errStorage    = errors.New("Could not save pairing")
 	errDenied     = errors.New("Pairing canceled")
 )
@@ -36,10 +36,11 @@ func (r *Request) Decide(ok bool) {
 }
 
 type State struct {
-	Address, Message       string
-	Paired, Paused, Remote bool
-	Pending                *Request
-	Live                   *Session
+	Address, Message string
+	Paired, Paused   bool
+	Mine, Theirs     bool
+	Pending          *Request
+	Live             *Session
 }
 
 type Manager struct {
@@ -64,7 +65,7 @@ func New(base string) (*Manager, error) {
 	return m, nil
 }
 func (m *Manager) refresh() {
-	m.state = State{Address: m.cfg.Address, Paused: m.cfg.Paused, Paired: m.cfg.Pin != "", Message: "Waiting for a connection"}
+	m.state = State{Address: m.cfg.Address, Paused: m.cfg.Paused, Paired: m.cfg.Pin != "", Message: "Open EdgeHop on both computers"}
 	if m.cfg.Paused {
 		m.state.Message = "Sharing paused"
 	}
@@ -105,7 +106,13 @@ func (m *Manager) Pause(paused bool) error {
 	return m.change(func(p *preferences) { p.Paused = paused })
 }
 
-func (m *Manager) Run(parent context.Context, rx Receiver) {
+// Endpoint identifies the TCP listener separately from who controls input.
+type Endpoint struct {
+	Receiver
+	Mac bool
+}
+
+func (m *Manager) Run(parent context.Context, rx Endpoint) {
 	for parent.Err() == nil {
 		m.mu.Lock()
 		ctx, cancel := context.WithCancel(parent)
@@ -116,18 +123,20 @@ func (m *Manager) Run(parent context.Context, rx Receiver) {
 		default:
 		}
 		m.mu.Unlock()
-		idle := p.Paused || (rx == nil && p.Address == "")
+		idle := p.Paused || (!rx.Mac && p.Address == "")
 		if !idle {
 			err := m.attempt(ctx, rx, p, gen)
 			// A rejected request stays closed until the user explicitly retries.
-			if rx == nil && errors.Is(err, errDenied) {
+			if !rx.Mac && errors.Is(err, errDenied) {
 				idle = true
 			}
 			m.mu.Lock()
 			if gen == m.gen {
 				m.state.Pending = nil
+				m.state.Mine = false
+				m.state.Theirs = false
 				msg := "Mac unavailable. Retrying…"
-				if rx != nil {
+				if rx.Mac {
 					msg = "Listening for your PC"
 				}
 				switch {
@@ -144,7 +153,7 @@ func (m *Manager) Run(parent context.Context, rx Receiver) {
 		var retry <-chan time.Time
 		if !idle {
 			delay := 1800 * time.Millisecond
-			if rx != nil {
+			if rx.Mac {
 				delay = 150 * time.Millisecond
 			}
 			retry = time.After(delay)
@@ -160,10 +169,10 @@ func (m *Manager) Run(parent context.Context, rx Receiver) {
 
 var errListen = errors.New("unable to listen")
 
-func (m *Manager) attempt(ctx context.Context, rx Receiver, p preferences, gen uint64) error {
+func (m *Manager) attempt(ctx context.Context, rx Endpoint, p preferences, gen uint64) error {
 	var conn net.Conn
 	var err error
-	if rx == nil {
+	if !rx.Mac {
 		dial := net.Dialer{Timeout: 3 * time.Second}
 		conn, err = dial.DialContext(ctx, "tcp4", net.JoinHostPort(p.Address, Port))
 	} else {
@@ -187,12 +196,12 @@ func (m *Manager) attempt(ctx context.Context, rx Receiver, p preferences, gen u
 	return m.handle(ctx, conn, rx, p, gen, host)
 }
 
-func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p preferences, gen uint64, host string) error {
+func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Endpoint, p preferences, gen uint64, host string) error {
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
-	config := secure(m.cert, p.Pin, rx != nil)
+	config := secure(m.cert, p.Pin, rx.Mac)
 	var c *tls.Conn
-	if rx == nil {
+	if !rx.Mac {
 		c = tls.Client(raw, config)
 	} else {
 		c = tls.Server(raw, config)
@@ -203,7 +212,7 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 	}
 	cs := c.ConnectionState()
 	var known int32
-	if p.Pin != "" {
+	if p.Pin != "" && p.Duplex {
 		known = 1
 	}
 	if err := write(c, Frame{Kind: hello, A: known}); err != nil {
@@ -228,6 +237,8 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 			m.mu.Unlock()
 			return context.Canceled
 		}
+		m.state.Mine = false
+		m.state.Theirs = false
 		m.state.Pending = req
 		m.state.Message = "Check the number on both screens"
 		m.mu.Unlock()
@@ -248,6 +259,11 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 					return errDenied
 				}
 				peer = nil
+				m.mu.Lock()
+				if m.state.Pending == req {
+					m.state.Theirs = true
+				}
+				m.mu.Unlock()
 			case ok := <-approve:
 				if !ok {
 					return errDenied
@@ -259,7 +275,7 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 				m.mu.Lock()
 				if m.state.Pending == req {
 					m.state.Message = "Waiting for the other computer"
-					m.state.Pending = nil
+					m.state.Mine = true
 				}
 				m.mu.Unlock()
 			}
@@ -270,6 +286,10 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 			return context.Canceled
 		}
 		p.Pin = peerPin(cs)
+		p.Duplex = true
+		m.state.Pending = nil
+		m.state.Mine = false
+		m.state.Theirs = false
 		err = p.store(m.dir)
 		if err == nil {
 			m.cfg = p
@@ -281,5 +301,5 @@ func (m *Manager) handle(ctx context.Context, raw net.Conn, rx Receiver, p prefe
 		}
 	}
 	c.SetDeadline(time.Now().Add(4 * time.Second))
-	return m.stream(c, rx, gen)
+	return m.stream(c, rx.Receiver, gen)
 }

@@ -18,6 +18,7 @@ func framework(name string) uintptr {
 }
 
 type quartz struct {
+	failed             bool // accessed by the receive loop only
 	mainDisplay        func() uint32
 	bounds             func(uint32) rect
 	preflight, request func() bool
@@ -55,13 +56,19 @@ func (q *quartz) Display() (link.Size, bool) {
 	return link.Size{Width: int32(b.W), Height: int32(b.H)}, b.W >= 32 && b.H >= 32
 }
 func (q *quartz) send(e uintptr, flags uint64) {
+	q.setInt(e, 42, edgehopEvent)
 	q.setFlags(e, flags)
 	q.post(0, e)
 	q.release(e)
 }
 func (q *quartz) Mouse(kind, button uint32, p input.Point, dx, dy, count int64, flags uint64) {
+	if native.warp(p) != 0 {
+		q.failed = true
+		return
+	}
 	e := q.mouse(0, kind, p, button)
 	if e == 0 {
+		q.failed = true
 		return
 	}
 	q.setInt(e, 4, dx)
@@ -74,6 +81,7 @@ func (q *quartz) Mouse(kind, button uint32, p input.Point, dx, dy, count int64, 
 func (q *quartz) Key(code uint16, down, repeat bool, flags uint64) {
 	e := q.key(0, code, down)
 	if e == 0 {
+		q.failed = true
 		return
 	}
 	if repeat {
@@ -85,6 +93,7 @@ func (q *quartz) Scroll(v, h int32, p input.Point, flags uint64) {
 	// Windows uses 120 units per detent. Quartz pixel scrolling also supports trackpads.
 	e := q.scroll(0, 0, 2, v/2, -h/2, 0)
 	if e == 0 {
+		q.failed = true
 		return
 	}
 	q.setPosition(e, p)

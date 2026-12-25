@@ -9,7 +9,7 @@ import (
 )
 
 // Create only hidden controls. The test does not start networking, register
-// startup entries, install hooks, move the pointer or deliver input.
+// startup entries, move the pointer or deliver input.
 func TestWindowsControls(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

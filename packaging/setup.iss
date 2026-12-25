@@ -1,7 +1,7 @@
 [Setup]
 AppId=EdgeHop.Controller
 AppName=EdgeHop
-AppVersion=0.1.1
+AppVersion=0.2.0
 AppPublisher=MunarLabs
 AppPublisherURL=https://munarlabs.com/
 AppSupportURL=https://github.com/mooniethegreat/EdgeHop/issues
@@ -10,8 +10,8 @@ AppCopyright=Copyright (c) 2026 MunarLabs
 VersionInfoCompany=MunarLabs
 VersionInfoProductName=EdgeHop
 VersionInfoDescription=EdgeHop by MunarLabs
-VersionInfoVersion=0.1.1.0
-AppVerName=EdgeHop 0.1.1 by MunarLabs
+VersionInfoVersion=0.2.0.0
+AppVerName=EdgeHop 0.2.0 by MunarLabs
 DefaultDirName={localappdata}\Programs\EdgeHop
 DisableProgramGroupPage=yes
 DisableDirPage=yes

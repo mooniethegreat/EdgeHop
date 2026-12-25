@@ -2,63 +2,62 @@
 
 # EdgeHop
 
-Move your mouse off the **left edge of your Windows desktop** to control the Mac beside it. The pointer appears on the Mac’s right edge at the same relative height. Your keyboard follows the pointer. Move back to the right or press **Ctrl + Alt + Esc** to return to Windows.
+Share a mouse and keyboard in either direction. Keep the Mac on the left and the PC on the right.
 
-Made by [MunarLabs](https://munarlabs.com/) · [MIT License](LICENSE) · [All releases](https://github.com/mooniethegreat/EdgeHop/releases)
+[Made by MunarLabs](https://munarlabs.com/) · [MIT License](LICENSE) · [Release notes](https://github.com/mooniethegreat/EdgeHop/releases/tag/v0.2.0)
 
 ## Download the preview
 
-| Computer | Package | Role |
+**Update both computers to 0.2.0.** Quit the previous version on each one first. The older one-way release cannot connect to this version.
+
+| Mac on the left | PC on the right |
+| --- | --- |
+| [Download for Mac](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.2.0/EdgeHop-Mac.zip) | [Download for Windows](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.2.0/EdgeHop-Windows-Setup.exe) |
+| macOS Tahoe 26.6 · Apple silicon and Intel | Windows 11 x64 |
+| Unzip, open EdgeHop and choose **Update & Open** or **Install & Open**. | Run Setup. Open EdgeHop. |
+| In System Settings → Privacy & Security, enable **Accessibility** and **Input Monitoring** for the installed app. Reopen it. | Enter the Mac address shown in EdgeHop. Click **Connect**. |
+
+[SHA-256 checksums](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.2.0/SHA256SUMS.txt)
+
+This is a preview. The Windows installer is unsigned. The Mac app is ad hoc signed without Apple notarization. The OS may warn or block launch. See [Apple’s app safety guide](https://support.apple.com/en-us/102445).
+
+## Pair once
+
+1. Use the same trusted Wi-Fi or Ethernet network. Allow local connections when prompted.
+2. **Compare the six digits on both screens.** No typing is needed. Only click **Approve PIN** on both devices if you initiated the connection and the PINs match.
+3. Wait for **Ready · Both local**. An upgrade from one-way sharing needs approval once for two-way control.
+
+## Switch computers
+
+| Use this mouse and keyboard | To control the other screen | To return |
 | --- | --- | --- |
-| Windows 11 x64 | [Windows setup](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.1.1/EdgeHop-Windows-Setup.exe) | Shares your physical keyboard and mouse |
-| macOS Tahoe 26 | [Mac app for Apple silicon and Intel](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.1.1/EdgeHop-Mac.zip) | Receives input on the main display |
+| Windows PC | Click **Control Mac** or cross the left edge | Cross the Mac’s right edge or press **Ctrl + Alt + Esc** |
+| Mac | Click **Control PC** or cross the right edge | Cross the PC’s left edge or press **Control + Option + Esc** |
 
-[SHA-256 checksums](https://github.com/mooniethegreat/EdgeHop/releases/download/v0.1.1/SHA256SUMS.txt) · [Release notes](https://github.com/mooniethegreat/EdgeHop/releases/tag/v0.1.1)
+Both windows show **PC controls Mac** or **Mac controls PC**. A button starts in the middle of the other screen. Crossing an edge preserves the pointer’s height. The receiving computer checks its cursor position before the sending app takes input. The move count shows how many moves the receiver processed.
 
-**Preview 0.1.1** targets Windows 11 and macOS Tahoe 26.6. The two-machine handoff has not been tested on physical Mac hardware. Read the setup and signing notes before installing.
+Release buttons and modifier keys before switching. The Windows key maps to Command. Alt maps to Option. Ctrl maps to Control. In the other direction, Command maps to the Windows key. Each computer uses its own keyboard layout.
 
-## First run
+## If the mouse stays still
 
-1. Put the two computers on the same trusted Wi-Fi or Ethernet network. Both machines need to be awake and signed in.
-2. Transfer **EdgeHop-Mac.zip** to the Mac. Unzip it on macOS, open **EdgeHop.app**, and select **Install & Open**. It installs in your home Applications folder. If you already put it in Applications, just open it.
-3. In EdgeHop on the Mac, choose **Allow Accessibility**. Enable the installed EdgeHop app in **System Settings → Privacy & Security → Accessibility**. Allow incoming connections and local network access if prompted. The Mac menu bar shows **EdgeHop**.
-4. On Windows, run **EdgeHop-Windows-Setup.exe**. Leave **Open EdgeHop** selected. Setup installs for your user account and adds a Start menu entry.
-5. Enter the Mac's **IPv4 address** from EdgeHop in the Windows window and click **Connect**. If the Mac lists several addresses, choose the Wi-Fi or Ethernet address on the same network as the PC. Hover over the line to see the full list.
-6. Compare the six digits on both screens. Only if they match and you initiated the connection, select **Match** on Windows and **Numbers Match** on the Mac. The order does not matter. The number expires in 90 seconds.
+- **Check the version** in both title bars. Quit any old copy in the menu bar or tray.
+- **Check permissions** on the Mac. If you updated an ad hoc build, reselect the installed EdgeHop in Accessibility and Input Monitoring, then quit and reopen it.
+- **Use the Control button first.** Check the pointer on the other computer’s main display. Watch the move count. Click **Take back** on the receiving computer to stop the session.
+- **Check the address.** Both computers must be awake, signed in and reachable on the local network. Avoid guest Wi-Fi isolation. The PC opens a direct connection to TCP 43186 on the Mac. Never forward this port to the internet.
+- **Identity changed?** Verify the computers before using **Forget PC** and **Forget Mac**. Only pair again with the device you trust.
 
-This preview has no Windows publisher certificate. The Mac app is ad hoc signed and has no Developer ID or Apple notarization. The operating systems may warn or block launch. Check the included SHA-256 values against a trusted copy before opening. Do not disable system protections. See [Apple's app safety guidance](https://support.apple.com/en-us/102445) and [Accessibility settings](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+## Scope and privacy
 
-## Using it
+Input goes over a mutually pinned TLS 1.3 connection. There is no screen recording, clipboard transfer or keystroke history. Physical input is forwarded only when the other side has accepted control. A disconnect releases held inputs. Pause stops sharing. Closing a window leaves the app available from the Windows tray or Mac menu bar.
 
-- When Windows says **Ready to switch**, move left off the far-left Windows display. Enter the Mac's main display just inside its right edge at the corresponding height. The keyboard follows. Move back through the right edge to return.
-- **Ctrl + Alt + Esc** on the Windows keyboard returns immediately. A Windows banner appears during Mac control. A lost connection ends remote control after roughly two seconds of missed heartbeats. If a device is unavailable, normal Windows input stays local.
-- Release held keys and mouse buttons before crossing. Drag inside an individual screen. A drag cannot cross between operating systems.
-- Windows key maps to Command, Alt to Option and Ctrl to Control. Use **Windows + C** for Copy on the Mac. The Mac's keyboard layout determines typed characters. Common letters, punctuation, function keys, navigation, mouse buttons and wheels are mapped. Media keys, special layouts, secure desktops, games with raw input and OS-reserved shortcuts can behave differently.
-- Closing a window keeps EdgeHop running. Reopen from the Windows notification area or the Mac menu bar. **Pause** stops sharing. **Quit** ends that copy of the app.
-- Both apps request startup at user sign-in. Change **Start at sign-in** on the PC or **Open at Login** on the Mac. If macOS requires approval, use **System Settings → General → Login Items & Extensions**. If automatic registration fails, add the installed EdgeHop app there. This utility does not operate at the OS sign-in screen.
-- If the Mac address changes, enter the current one in the Windows window once the old connection drops. A DHCP reservation on your router can keep it stable. No public address or port forwarding is needed.
+This layout targets one main screen per computer. Windows starts the automatic switch at the far-left desktop edge. Remote applications with elevated privileges, secure system screens, special keyboards and games that read devices directly may reject input.
 
-## Connection and privacy
+Both apps request login startup. Use **Start at sign-in** on Windows or **Open at Login** on the Mac to change it. To uninstall, quit both apps. Remove the Windows app from Installed apps. On Mac, disable startup, remove EdgeHop from both privacy lists and move the app to the Trash. Per-user settings and identity files live in `%LOCALAPPDATA%\EdgeHop` and `~/Library/Application Support/EdgeHop`.
 
-The Windows PC connects directly to the Mac using TCP port 43186 on private or link-local IPv4. Guest Wi-Fi isolation, VPN routes and firewalls can prevent a connection. The Mac accepts one PC at a time. No cloud relay, clipboard sharing, screen capture or keystroke history is included.
+## Test coverage
 
-Both ends use TLS 1.3 and a per-user identity. The first connection requires approval of the same TLS session number on both computers. Subsequent connections check the saved peer public key. Do not approve unexpected requests. The Windows keyboard hook runs only during the handoff. The mouse hook is active while connected so it can detect the edge.
+The tests include both directions over loopback TLS, upgrade approval, refused cursor handoffs, release on disconnect, input mapping and native Windows controls. The native Windows pointer test moves the cursor a few pixels and restores it. It is opt-in. The Mac application cross-compiles for both architectures. A physical Tahoe handoff has not yet been verified.
 
-Use **Forget PC** and **Forget Mac** on both devices before pairing a replacement or after an identity change. The per-user identity and preferences are stored in %LOCALAPPDATA%\EdgeHop on Windows and ~/Library/Application Support/EdgeHop on macOS. Protect these files as private data.
-
-## Removal
-
-Quit both apps. Uninstall EdgeHop from Installed apps on Windows. On the Mac, turn off **Open at Login**, quit, remove EdgeHop from Accessibility and move the installed app to the Trash. Remove ~/Library/Application Support/EdgeHop if you want to discard the saved identity.
-
-## Verification and source
-
-This preview was built on Windows. Automated tests covered Windows control creation, pairing and reconnection over loopback TCP, input mapping, drag boundaries and releasing keys and buttons on disconnect. Both Mac architectures were compiled and vetted. The packaging check verifies the archive permissions, executable formats and ad hoc code directory digests. It cannot determine whether macOS will approve the app.
-
-A live Tahoe 26.6 Mac was unavailable. The two-computer handoff, native Mac events, Gatekeeper, Accessibility approval, physical keyboard shortcut and sign-in behavior still need hardware verification. The installers were built without installing them on the development PC.
-
-### First hardware check
-
-Use a blank text document on the Mac. Move across at the top, middle and bottom, type a short line, scroll, double-click and try Windows + A. Move back and check that typing goes to Windows. Cross again and try Ctrl + Alt + Esc. Quit EdgeHop on the Mac while connected and confirm that Windows regains control. Finally sign out and back in on both computers and verify automatic reconnect.
 
 ## Build from source
 

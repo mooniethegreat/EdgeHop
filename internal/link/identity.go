@@ -19,8 +19,8 @@ import (
 )
 
 type preferences struct {
-	Address, Pin string
-	Paused       bool
+	Address, Pin   string
+	Paused, Duplex bool
 }
 
 func save(path string, b []byte) error {

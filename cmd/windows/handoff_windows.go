@@ -4,12 +4,11 @@ import (
 	"edgehop/internal/input"
 	"edgehop/internal/link"
 	"golang.org/x/sys/windows"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
 
-// All hook and UI state lives on the message loop's locked OS thread.
-// The network worker owns the socket. No network or disk I/O inside hooks.
 type point struct{ X, Y int32 }
 type rect struct{ Left, Top, Right, Bottom int32 }
 type mouseData struct {
@@ -28,143 +27,208 @@ type monitorInfo struct {
 }
 
 var (
-	mouseProc                       = windows.NewCallback(onMouse)
-	keyProc                         = windows.NewCallback(onKey)
-	next                            = user.NewProc("CallNextHookEx")
-	setHook                         = user.NewProc("SetWindowsHookExW")
-	unhook                          = user.NewProc("UnhookWindowsHookEx")
-	keyState                        = user.NewProc("GetAsyncKeyState")
-	getCursor                       = user.NewProc("GetCursorPos")
-	setCursor                       = user.NewProc("SetCursorPos")
-	mouseHook, keyboardHook         uintptr
-	live                            *link.Session
-	remote, armed, locked, changing bool
-	blockedUntil                    time.Time
-	left                            int32
-	pointer                         input.Pointer
-	held                            [256]bool
+	mouseProc                            = windows.NewCallback(onMouse)
+	keyProc                              = windows.NewCallback(onKey)
+	next                                 = user.NewProc("CallNextHookEx")
+	setHook                              = user.NewProc("SetWindowsHookExW")
+	unhook                               = user.NewProc("UnhookWindowsHookEx")
+	keyState                             = user.NewProc("GetAsyncKeyState")
+	getCursor                            = user.NewProc("GetCursorPos")
+	setCursor                            = user.NewProc("SetCursorPos")
+	mouseHook, keyboardHook              uintptr
+	live                                 *link.Session
+	remote, armed, locked, exitRequested bool
+	suspended                            atomic.Bool
+	blockedUntil, requested              time.Time
+	left                                 int32
+	park                                 point
+	pointer                              input.Pointer
+	held                                 [256]bool
+	lastMode                             uint32
+	problem                              string
 )
 
+func cursor() (point, bool) {
+	var p point
+	ok, _, _ := getCursor.Call(uintptr(unsafe.Pointer(&p)))
+	return p, ok != 0
+}
+func place(p point) bool { ok, _, _ := setCursor.Call(uintptr(p.X), uintptr(p.Y)); return ok != 0 }
 func setLive(s *link.Session) {
 	if s == live {
 		return
 	}
 	leave()
-	if mouseHook != 0 {
-		unhook.Call(mouseHook)
-		mouseHook = 0
-	}
-	live = nil
-	armed = false
-	if s == nil || !s.Alive() {
-		return
-	}
-	mouseHook, _, _ = setHook.Call(14, mouseProc, instance, 0)
-	if mouseHook == 0 {
-		s.Abort()
-		return
-	}
 	live = s
+	armed = false
+	lastMode = link.Idle
+	blockedUntil = time.Now().Add(180 * time.Millisecond)
 }
 func leave() {
-	if !remote {
-		return
-	}
+	was := remote
 	remote = false
 	armed = false
-	changing = true
+	exitRequested = false
 	if keyboardHook != 0 {
 		unhook.Call(keyboardHook)
 		keyboardHook = 0
 	}
+	if mouseHook != 0 {
+		unhook.Call(mouseHook)
+		mouseHook = 0
+	}
 	held = [256]bool{}
 	if live != nil {
-		live.Send(link.Frame{Kind: link.Leave})
+		switch live.Mode() {
+		case link.Sending:
+			live.Send(link.Frame{Kind: link.Leave})
+		case link.Requesting:
+			live.Abort()
+		}
 	}
-	win("ShowWindow", badge, 0)
-	setCursor.Call(uintptr(left+14), uintptr(pointer.ReturnY()))
-	changing = false
-	blockedUntil = time.Now().Add(150 * time.Millisecond)
-}
-func send(f link.Frame) {
-	if !live.Send(f) {
-		leave()
+	if was {
+		win("ShowWindow", badge, 0)
+		place(point{left + 18, pointer.ReturnY()})
 	}
+	blockedUntil = time.Now().Add(220 * time.Millisecond)
 }
-func enter(m rect, y int32) {
-	// Do not split a local chord, click or drag across two computers.
-	for vk := uintptr(1); vk <= 254; vk++ {
-		if down, _, _ := keyState.Call(vk); down&0x8000 != 0 {
+func requestControl(p point, manual bool) {
+	if live == nil || !live.Alive() || live.Mode() != link.Idle || locked {
+		return
+	}
+	packed := uintptr(uint32(p.X)) | uintptr(uint32(p.Y))<<32
+	m := win("MonitorFromPoint", packed, 2)
+	mi := monitorInfo{Size: 40}
+	if m == 0 || win("GetMonitorInfoW", m, uintptr(unsafe.Pointer(&mi))) == 0 {
+		problem = "Cannot read the PC display."
+		return
+	}
+	area := mi.Screen
+	left = area.Left
+	// Suppress crossing during a drag or a shortcut, without testing unrelated
+	// toggles and reserved virtual keys on every mouse move.
+	for _, vk := range []uintptr{1, 2, 4, 5, 6, 16, 17, 18, 91, 92} {
+		if v, _, _ := keyState.Call(vk); v&0x8000 != 0 {
 			return
 		}
 	}
-	keyboardHook, _, _ = setHook.Call(13, keyProc, instance, 0)
-	if keyboardHook == 0 {
+	start := pointer.Start(area.Top, area.Bottom, p.Y, live.Size)
+	if manual {
+		start = pointer.Manual()
+	} else {
+		pointer.X = live.Size.Width - 13
+		start.A = pointer.X
+	}
+	park = point{left + int32(px(164)), (area.Top + area.Bottom) / 2}
+	problem = ""
+	armed = false
+	requested = time.Now()
+	live.Send(start)
+}
+func beginCapture() {
+	if remote {
 		return
 	}
-	armed = false
-	left = m.Left
-	changing = true
-	defer func() { changing = false }()
-	if !live.Send(pointer.Start(m.Top, m.Bottom, y, live.Size)) {
-		unhook.Call(keyboardHook)
-		keyboardHook = 0
+	var e error
+	mouseHook, _, e = setHook.Call(14, mouseProc, instance, 0)
+	if mouseHook != 0 {
+		keyboardHook, _, e = setHook.Call(13, keyProc, instance, 0)
+	}
+	if mouseHook == 0 || keyboardHook == 0 {
+		problem = "Windows could not start controls. " + e.Error()
+		leave()
 		return
 	}
 	remote = true
-	// Put the PC cursor inside our own non-activating banner. Suppressing the
-	// physical moves keeps the pointer here, away from the desktop boundaries.
-	x := m.Left + int32(px(14))
-	cy := (m.Top + m.Bottom) / 2
-	win("SetWindowPos", badge, ^uintptr(0), uintptr(x), uintptr(cy-int32(px(28))), px(284), px(56), 0x50)
-	if ok, _, _ := setCursor.Call(uintptr(x+int32(px(142))), uintptr(cy)); ok == 0 {
+	win("SetWindowPos", badge, ^uintptr(0), uintptr(park.X-int32(px(142))), uintptr(park.Y-int32(px(28))), px(284), px(56), 0x50)
+	if !place(park) {
+		problem = "Windows blocked the cursor."
 		leave()
 	}
 }
-func onMouse(code int32, msg uintptr, d *mouseData) uintptr {
-	if code < 0 || changing || d.Flags&1 != 0 || live == nil {
-		r, _, _ := next.Call(0, uintptr(code), msg, uintptr(unsafe.Pointer(d)))
-		return r
+func send(f link.Frame) {
+	if live == nil || !live.Send(f) {
+		exitRequested = true
 	}
-	if !live.Alive() {
+}
+
+// Observe the actual desktop cursor on the UI thread. The old hook canceled
+// WM_MOUSEMOVE before Windows could reliably update the cursor position.
+func pump() {
+	if live == nil || !live.Alive() || locked {
+		if remote {
+			leave()
+		}
+		return
+	}
+	mode := live.Mode()
+	if mode != lastMode {
+		if mode == link.Idle {
+			armed = false
+			blockedUntil = time.Now().Add(220 * time.Millisecond)
+		}
+		lastMode = mode
+	}
+	if exitRequested {
 		leave()
-	} else if !remote && msg == 0x200 && !locked {
-		x, y := d.Pt.X, d.Pt.Y
-		minX := int32(win("GetSystemMetrics", 76))
-		if x > minX+6 {
+		return
+	}
+	if mode != link.Sending && remote {
+		leave()
+		return
+	}
+	switch mode {
+	case link.Receiving:
+		armed = false
+	case link.Requesting:
+		if time.Since(requested) > 2*time.Second {
+			problem = "No reply from Mac. Reconnecting."
+			live.Abort()
+		}
+	case link.Sending:
+		if !remote {
+			beginCapture()
+			return
+		}
+		p, ok := cursor()
+		if !ok {
+			problem = "Lost Windows cursor access."
+			leave()
+			return
+		}
+		if p == park {
+			return
+		}
+		f := pointer.Move(p.X-park.X, p.Y-park.Y)
+		if f.Kind == link.Leave {
+			leave()
+			return
+		}
+		if !place(park) {
+			leave()
+			return
+		}
+		send(f)
+	case link.Idle:
+		p, ok := cursor()
+		if !ok {
+			return
+		}
+		x := int32(win("GetSystemMetrics", 76))
+		if p.X > x+6 {
 			armed = true
 		}
-		if armed && x <= minX && time.Now().After(blockedUntil) {
+		if armed && p.X <= x+1 && time.Now().After(blockedUntil) {
 			armed = false
-			packed := uintptr(uint32(minX)) | uintptr(uint32(y))<<32
-			monitor := win("MonitorFromPoint", packed, 0)
-			mi := monitorInfo{Size: 40}
-			if monitor != 0 && win("GetMonitorInfoW", monitor, uintptr(unsafe.Pointer(&mi))) != 0 {
-				enter(mi.Screen, y)
-				if remote {
-					return 1
-				}
-			}
+			requestControl(p, false)
 		}
-	} else if remote {
+	}
+}
+func onMouse(code int32, msg uintptr, d *mouseData) uintptr {
+	// Let physical motion reach the desktop. Only clicks and scrolling need
+	// suppression. Never echo synthetic input received from the other end.
+	if code >= 0 && remote && d.Flags&1 == 0 && live.Mode() == link.Sending {
 		switch msg {
-		case 0x200:
-			var here point
-			ok, _, _ := getCursor.Call(uintptr(unsafe.Pointer(&here)))
-			if ok == 0 {
-				leave()
-				return 1
-			}
-			dx, dy := d.Pt.X-here.X, d.Pt.Y-here.Y
-			if dx == 0 && dy == 0 {
-				return 1
-			}
-			f := pointer.Move(dx, dy)
-			if f.Kind == link.Leave {
-				leave()
-			} else {
-				send(f)
-			}
 		case 0x201, 0x202, 0x204, 0x205, 0x207, 0x208, 0x20b, 0x20c:
 			b := int32((msg - 0x201) / 3)
 			down := int32(1 - (msg-0x201)%3)
@@ -176,6 +240,7 @@ func onMouse(code int32, msg uintptr, d *mouseData) uintptr {
 				}
 			}
 			send(pointer.Click(b, down))
+			return 1
 		case 0x20a, 0x20e:
 			delta := int32(int16(d.Data >> 16))
 			f := link.Frame{Kind: link.Scroll}
@@ -185,14 +250,14 @@ func onMouse(code int32, msg uintptr, d *mouseData) uintptr {
 				f.B = delta
 			}
 			send(f)
+			return 1
 		}
-		return 1
 	}
 	r, _, _ := next.Call(0, uintptr(code), msg, uintptr(unsafe.Pointer(d)))
 	return r
 }
 func onKey(code int32, msg uintptr, d *keyData) uintptr {
-	if code < 0 || !remote || d.Flags&16 != 0 {
+	if code < 0 || !remote || d.Flags&16 != 0 || live.Mode() != link.Sending {
 		r, _, _ := next.Call(0, uintptr(code), msg, uintptr(unsafe.Pointer(d)))
 		return r
 	}
@@ -203,7 +268,7 @@ func onKey(code int32, msg uintptr, d *keyData) uintptr {
 	down := d.Flags&128 == 0
 	held[vk] = down
 	if down && vk == 27 && (held[0xa2] || held[0xa3] || held[17]) && (held[0xa4] || held[0xa5] || held[18]) {
-		leave()
+		exitRequested = true
 		return 1
 	}
 	if vk == 13 && d.Flags&1 != 0 {

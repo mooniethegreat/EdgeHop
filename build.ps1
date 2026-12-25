@@ -82,7 +82,7 @@ try {
     # Go requires resources next to the package.
     $win="$build\controller"
     New-Item -ItemType Directory -Force -Path $win | Out-Null
-    foreach ($name in 'app_windows.go','handoff_windows.go','paint_windows.go','ui_windows_test.go') {
+    foreach ($name in 'app_windows.go','handoff_windows.go','paint_windows.go','receive_windows.go','ui_windows_test.go','native_windows_test.go') {
         Copy-Item -LiteralPath ".\cmd\windows\$name" -Destination "$win\$name"
     }
     # Stage only the Go packages linked into the controller. A local Go

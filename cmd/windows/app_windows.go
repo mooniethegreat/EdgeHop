@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -128,6 +129,12 @@ func child(kind, title string, id, style, x, y, w, h int) uintptr {
 	return c
 }
 func label(hwnd uintptr, s string) { win("SetWindowTextW", hwnd, uintptr(unsafe.Pointer(wide(s)))) }
+
+var controlButton uintptr
+var nextPaint time.Time
+var panel link.Panel
+var shownMode uint32
+
 func update() {
 	s := manager.State()
 	session := s.Live
@@ -135,46 +142,72 @@ func update() {
 		session = nil
 	}
 	setLive(session)
-	if s == state {
+	pump()
+	nextPanel := s.Panel(false)
+	if problem != "" && s.Live != nil && s.Pending == nil && s.Live.Mode() == link.Idle {
+		nextPanel.Detail = problem
+	}
+	mode := s.Live.Mode()
+	if mode == link.Receiving && shownMode == mode && s == state && time.Now().Before(nextPaint) {
+		return
+	}
+	if s == state && panel == nextPanel && shownMode == mode {
 		return
 	}
 	old := state
 	state = s
+	panel = nextPanel
+	shownMode = mode
+	nextPaint = time.Now().Add(180 * time.Millisecond)
 	if s.Pending != nil && s.Pending != old.Pending {
 		show()
 	}
-	text, alt := "Connect", "Forget Mac"
+	commandText, alt := "Connect", "Forget Mac"
 	if s.Live != nil {
-		text = "Pause"
+		commandText = "Pause"
 	}
 	if s.Paused {
-		text = "Resume"
+		commandText = "Resume"
 	}
 	if s.Pending != nil {
-		text = "Match"
+		commandText = "Approve PIN"
 		alt = "Decline"
+		if s.Mine {
+			commandText = "Approved"
+		}
 	}
-	label(connect, text)
+	label(connect, commandText)
 	label(forget, alt)
-	enable := uintptr(0)
-	if s.Paired || s.Pending != nil {
-		enable = 1
+	enable := func(h uintptr, b bool) {
+		var n uintptr
+		if b {
+			n = 1
+		}
+		win("EnableWindow", h, n)
 	}
-	win("EnableWindow", forget, enable)
-	editable := uintptr(0)
-	if s.Live == nil && s.Pending == nil {
-		editable = 1
+	enable(connect, !s.Mine)
+	enable(forget, s.Paired || s.Pending != nil)
+	enable(address, s.Live == nil && s.Pending == nil)
+	if s.Live != nil {
+		label(controlButton, panel.Action)
+		win("ShowWindow", controlButton, 5)
+		win("ShowWindow", address, 0)
+	} else {
+		win("ShowWindow", controlButton, 0)
+		win("ShowWindow", address, 5)
 	}
-	win("EnableWindow", address, editable)
 	win("InvalidateRect", mainWindow, 0, 0)
 }
 func command(cmd uintptr) {
 	switch cmd {
 	case 2:
 		if state.Pending != nil {
-			state.Pending.Decide(true)
+			if !state.Mine {
+				state.Pending.Decide(true)
+			}
 			return
 		}
+
 		if state.Live != nil {
 			setLive(nil)
 			check(manager.Pause(true))
@@ -196,6 +229,20 @@ func command(cmd uintptr) {
 		}
 	case 4:
 		toggleLogin(true)
+	case 7:
+		if live == nil {
+			return
+		}
+		switch live.Mode() {
+		case link.Idle:
+			if p, ok := cursor(); ok {
+				requestControl(p, true)
+			}
+		case link.Sending:
+			leave()
+		default:
+			live.Abort()
+		}
 	case 5:
 		win("DestroyWindow", mainWindow)
 	case 6:
@@ -240,10 +287,15 @@ func wndProc(hwnd, msg, w, l uintptr) uintptr {
 	case 0x2b1: // WTS session lock/unlock
 		if w == 7 || w == 4 || w == 2 {
 			locked = true
+			suspended.Store(true)
+			if live != nil {
+				live.Abort()
+			}
 			setLive(nil)
 		}
 		if w == 8 || w == 3 || w == 1 {
 			locked = false
+			suspended.Store(false)
 		}
 	case 0x218:
 		if w == 4 {
@@ -312,13 +364,13 @@ func main() {
 	taskbarCreated = win("RegisterWindowMessageW", uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
 	tray(0)
 	wts.NewProc("WTSRegisterSessionNotification").Call(mainWindow, 0)
-	win("SetTimer", mainWindow, 1, 60, 0)
+	win("SetTimer", mainWindow, 1, 10, 0)
 	if len(os.Args) < 2 || os.Args[1] != "--login" || !manager.State().Paired {
 		show()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go manager.Run(ctx, nil)
+	go manager.Run(ctx, link.Endpoint{Receiver: &pcReceiver{}})
 	var msg message
 	for int32(win("GetMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0)) > 0 {
 		if msg.Msg == 0x100 && msg.W == 13 && msg.Hwnd == address && state.Pending == nil && msg.L&(1<<30) == 0 {
@@ -356,12 +408,14 @@ func createControls() bool {
 	box := rect{Right: int32(px(488)), Bottom: int32(px(446))}
 	win("AdjustWindowRectEx", uintptr(unsafe.Pointer(&box)), style, 0, 0)
 	width, height := uintptr(box.Right-box.Left), uintptr(box.Bottom-box.Top)
-	mainWindow = win("CreateWindowExW", 0, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(wide("EdgeHop  •  MunarLabs"))), style, (win("GetSystemMetrics", 0)-width)/2, (win("GetSystemMetrics", 1)-height)/2, width, height, 0, 0, instance, 0)
+	mainWindow = win("CreateWindowExW", 0, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(wide("EdgeHop 0.2.0  •  MunarLabs"))), style, (win("GetSystemMetrics", 0)-width)/2, (win("GetSystemMetrics", 1)-height)/2, width, height, 0, 0, instance, 0)
 	badge = win("CreateWindowExW", 0x08000088, uintptr(unsafe.Pointer(badgeName)), uintptr(unsafe.Pointer(wide("Controlling Mac"))), 0x80000000, 0, 0, 0, 0, 0, 0, instance, 0)
 	if mainWindow == 0 || badge == 0 {
 
 		return false
 	}
+	controlButton = child("BUTTON", "Control Mac", 7, 0, 25, 247, 305, 40)
+	win("ShowWindow", controlButton, 0)
 	address = child("EDIT", manager.State().Address, 1, 0x80, 26, 249, 304, 36)
 	win("SendMessageW", address, 0xc5, 64, 0)
 	connect = child("BUTTON", "Connect", 2, 1, 338, 248, 124, 38)
@@ -369,5 +423,5 @@ func createControls() bool {
 	login = child("BUTTON", "Start at sign-in", 4, 3, 174, 341, 162, 34)
 	quit = child("BUTTON", "Quit", 5, 0, 364, 341, 98, 34)
 	site := child("BUTTON", "munarlabs.com", 6, 0, 326, 402, 136, 32)
-	return site != 0 && address != 0 && connect != 0 && login != 0 && quit != 0 && forget != 0
+	return controlButton != 0 && site != 0 && address != 0 && connect != 0 && login != 0 && quit != 0 && forget != 0
 }

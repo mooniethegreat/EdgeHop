@@ -8,13 +8,13 @@
  <key>CFBundlePackageType</key><string>APPL</string>
  <key>CFBundleIdentifier</key><string>com.munarlabs.edgehop</string>
  <key>NSHumanReadableCopyright</key><string>© 2026 MunarLabs · https://munarlabs.com</string>
- <key>CFBundleShortVersionString</key><string>0.1.1</string>
- <key>CFBundleVersion</key><string>2</string>
+ <key>CFBundleShortVersionString</key><string>0.2.0</string>
+ <key>CFBundleVersion</key><string>3</string>
  <key>CFBundleIconFile</key><string>EdgeHop.icns</string>
  <key>LSMinimumSystemVersion</key><string>26.0</string>
  <key>LSUIElement</key><true/>
  <key>NSHighResolutionCapable</key><true/>
  <key>NSLocalNetworkUsageDescription</key><string>Connect to your paired Windows PC on this network to receive mouse and keyboard input.</string>
- <key>NSAccessibilityUsageDescription</key><string>Control this Mac using the mouse and keyboard on your paired PC.</string>
+ <key>NSAccessibilityUsageDescription</key><string>Share controls between this Mac and the paired PC. Input is sent only while this Mac controls the PC.</string>
 </dict>
 </plist>

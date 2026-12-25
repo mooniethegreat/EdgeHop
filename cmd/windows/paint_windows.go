@@ -1,6 +1,9 @@
 package main
 
-import "unsafe"
+import (
+	"edgehop/internal/link"
+	"unsafe"
+)
 
 type paintStruct struct {
 	DC                   uintptr
@@ -63,31 +66,27 @@ func paint(hwnd uintptr, small bool) {
 		fill(dc, x+44, 118, 40, 2, color)
 		text(dc, x, 55, 128, 54, 3, white, s, true)
 	}
-	text(dc, 194, 55, 100, 52, 4, amber, "⇄", true)
-	heading := "Connect your Mac"
-	msg := state.Message
-	if state.Address == "" {
-		msg = "Open EdgeHop on the Mac and enter its address below."
+	arrow := "⇄"
+	if shownMode == link.Sending {
+		arrow = "←"
+	} else if shownMode == link.Receiving {
+		arrow = "→"
 	}
-	if state.Paired {
-		heading = "Waiting for Mac"
-	}
-	if state.Live != nil {
-		heading = "Ready to switch"
-		msg = "Move off the PC’s left edge. Move right on the Mac to return."
-	}
-	if state.Paused {
-		heading = "Sharing paused"
-		msg = "Resume to reconnect to this Mac."
-	}
-	if state.Pending != nil {
-		heading = "Pairing number     " + state.Pending.Code
-		msg = "Choose Match only if the Mac shows the same number."
-	}
+	text(dc, 194, 55, 100, 52, 4, amber, arrow, true)
+	heading, msg := panel.Title, panel.Detail
+
 	text(dc, 25, 146, 439, 36, 2, ink, heading, false)
 	text(dc, 26, 184, 438, 25, 0, muted, msg, false)
-	text(dc, 26, 219, 438, 26, 1, ink, "MAC IPv4 ADDRESS", false)
-	text(dc, 26, 291, 440, 30, 0, muted, "Ctrl + Alt + Esc brings control straight back to Windows.", false)
+	section := "MAC IPv4 ADDRESS"
+	if state.Pending != nil {
+		section = "ALLOW TWO-WAY MOUSE AND KEYBOARD CONTROL"
+	}
+	if state.Live != nil {
+		section = "MOUSE AND KEYBOARD"
+	}
+	text(dc, 26, 219, 438, 26, 1, ink, section, false)
+	text(dc, 26, 291, 440, 30, 0, muted, panel.Hint, false)
+
 	fill(dc, 26, 330, 436, 1, 0xd8d5cc)
 	fill(dc, 0, 392, 488, 54, 0xe7e4db)
 	text(dc, 25, 392, 295, 54, 1, muted, "Close to keep EdgeHop in the system tray.", false)

@@ -65,15 +65,39 @@ func install(home string) bool {
 		warn(errors.New("Open the EdgeHop.app bundle."))
 		return false
 	}
-	if _, err := os.Stat(dest); err == nil {
-		if dialog("EdgeHop is already installed", "Open your copy in ~/Applications. To update, quit it and replace the app in that folder.", "Open EdgeHop") {
-			warn(exec.Command("/usr/bin/open", dest).Run())
+	updating := false
+	if _, err := os.Lstat(dest); err == nil {
+		installed := say(cls("NSBundle"), "bundleWithPath:", str(dest))
+		if installed == 0 || say(say(installed, "bundleIdentifier"), "isEqualToString:", str("com.munarlabs.edgehop")) == 0 {
+			warn(errors.New("Another app is already at ~/Applications/EdgeHop.app. Check it in Finder."))
+			return false
 		}
+		if !dialog("Update EdgeHop to 0.2.0?", "Quit the old EdgeHop from the menu bar first. Your pairing stays saved. Confirm the PIN once for two-way control.", "Update & Open") {
+			return false
+		}
+		runPath := filepath.Join(home, "Library", "Application Support", "EdgeHop", "running")
+		lock, e := os.OpenFile(runPath, os.O_RDWR, 0600)
+		if e == nil {
+			defer lock.Close()
+			if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+				warn(errors.New("Quit EdgeHop in the menu bar, then open the update again."))
+				return false
+			}
+			// Release the install check before starting the new process.
+			syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		} else if !os.IsNotExist(e) {
+			warn(e)
+			return false
+		}
+		updating = true
+	} else if !os.IsNotExist(err) {
+		warn(err)
 		return false
 	}
-	if !dialog("Install EdgeHop by MunarLabs?", "EdgeHop will copy itself to your Applications folder, open now and register to open at login. You can switch that off in EdgeHop.", "Install & Open") {
+	if !updating && !dialog("Install EdgeHop by MunarLabs?", "EdgeHop will copy itself to your Applications folder, open now and register to open at login. You can switch that off in EdgeHop.", "Install & Open") {
 		return false
 	}
+
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		warn(err)
 		return false
@@ -85,9 +109,27 @@ func install(home string) bool {
 	}
 	defer os.RemoveAll(stage)
 	tempApp := filepath.Join(stage, "EdgeHop.app")
-	if err = exec.Command("/usr/bin/ditto", src, tempApp).Run(); err == nil {
+	if err = exec.Command("/usr/bin/ditto", src, tempApp).Run(); err != nil {
+		warn(err)
+		return false
+	}
+	if updating {
+		previous := filepath.Join(filepath.Dir(dest), "EdgeHop-"+time.Now().Format("20060102-150405")+".previous")
+		if err = os.Rename(dest, previous); err != nil {
+			warn(err)
+			return false
+		}
+		if err = os.Rename(tempApp, dest); err != nil {
+			if restore := os.Rename(previous, dest); restore != nil {
+				warn(restore)
+			}
+			warn(err)
+			return false
+		}
+	} else {
 		err = os.Rename(tempApp, dest)
 	}
+
 	if err == nil {
 		err = exec.Command("/usr/bin/open", "-n", dest).Run()
 	}
@@ -141,9 +183,12 @@ func control(x, y, w float64, text string, tag int) id {
 	say(say(window, "contentView"), "addSubview:", b)
 	return b
 }
+
+var macAction, listenButton id
+
 func makeWindow() {
 	window = say(alloc("NSWindow"), "initWithContentRect:styleMask:backing:defer:", rect{0, 0, 520, 504}, uintptr(3), uintptr(2), false)
-	say(window, "setTitle:", str("EdgeHop   •   MunarLabs"))
+	say(window, "setTitle:", str("EdgeHop 0.2.0   •   MunarLabs"))
 	say(window, "setReleasedWhenClosed:", false)
 	say(window, "center")
 	// A dark masthead carries the same mark and lettering as munarlabs.com.
@@ -174,13 +219,15 @@ func makeWindow() {
 	say(addresses, "setSelectable:", true)
 	number = label(28, 224, 464, 46, 30, true, "")
 	compare = label(28, 196, 470, 26, 14, false, "")
-	allow = control(20, 149, 156, "Numbers Match", 1)
+	macAction = control(20, 149, 158, "Control PC", 10)
+	listenButton = control(178, 149, 316, "Enable Input Monitoring…", 11)
+	allow = control(20, 149, 156, "Approve PIN", 1)
 	reject = control(177, 149, 104, "Decline", 2)
 	access = control(284, 149, 214, "Allow Accessibility…", 3)
 	pause = control(20, 83, 154, "Pause Sharing", 4)
 	forget = control(174, 83, 134, "Forget PC", 5)
 	login = control(307, 83, 191, "Open at Login", 6)
-	label(28, 30, 350, 23, 13, false, "Move right past this screen to return to Windows.")
+	label(28, 30, 350, 23, 13, false, "Mac on the left   ·   Windows on the right")
 	control(406, 22, 94, "Quit", 7)
 	bar = say(say(cls("NSStatusBar"), "systemStatusBar"), "statusItemWithLength:", float64(-1))
 	say(bar, "retain")
@@ -200,50 +247,65 @@ func tick(_ id, _ objc.SEL, _ id) {
 		lastAddress = time.Now()
 	}
 	granted := q.preflight()
+	listen := native.listen()
 	pending = s.Pending
-	text := "Connect your PC"
+	p := s.Panel(true)
 	status := "EdgeHop"
-	msg := s.Message
 	code := "Mac   ⇄   PC"
-	hint := "Enter the address above on your PC to start pairing."
-	if s.Paired {
-		text = "Waiting for your PC"
-		hint = "Your paired PC will reconnect automatically."
-	}
-	if !granted {
-		msg = "Allow Accessibility so this Mac can receive clicks and keys."
-	}
-	if s.Live != nil {
-		text = "Ready to switch"
-		hint = "Move off the left edge of your PC to control this Mac."
-		if s.Remote {
-			text = "PC controls this Mac"
-			status = "● EdgeHop"
-			hint = "Press Ctrl + Alt + Esc on the PC to return immediately."
-		}
-	}
 	if s.Paused {
-		text = "Sharing paused"
 		status = "EdgeHop Ⅱ"
-		hint = "Resume to allow input from your paired PC."
 	}
-	if pending != nil {
-		text = "Check both screens"
+	if s.Pending != nil {
 		code = pending.Code
-		hint = "Only approve if this number also appears on " + pending.Peer + "."
-		if pending != lastReq {
+		p.Title = "2   Approve two-way control"
+		if lastReq != pending {
 			show()
+		}
+	} else if !granted {
+		p.Title = "Allow Mac control"
+		p.Detail = "Turn on Accessibility for the installed EdgeHop app."
+		p.Hint = "Then reopen EdgeHop if needed."
+	} else if s.Live != nil {
+		switch s.Live.Mode() {
+		case link.Sending:
+			status = "Mac → PC"
+			code = "Mac  →  PC"
+		case link.Receiving:
+			status = "PC → Mac"
+			code = "PC  →  Mac"
+		case link.Requesting:
+			code = "Checking PC…"
+		default:
+			if !listen {
+				p.Detail = "Enable Input Monitoring to send from Mac."
+			}
+			if warning != "" {
+				p.Detail = warning
+			}
 		}
 	}
 	lastReq = pending
 	title(button, status)
-	value(heading, text)
-	value(detail, msg)
+	value(heading, p.Title)
+	value(detail, p.Detail)
 	value(number, code)
-	value(compare, hint)
+	value(compare, p.Hint)
+	if s.Mine {
+		title(allow, "Approved")
+	} else {
+		title(allow, "Approve PIN")
+	}
+	say(allow, "setEnabled:", !s.Mine)
 	say(allow, "setHidden:", pending == nil)
 	say(reject, "setHidden:", pending == nil)
-	say(access, "setHidden:", granted)
+	say(access, "setHidden:", granted || pending != nil)
+	say(listenButton, "setHidden:", !granted || listen || pending != nil)
+	say(macAction, "setHidden:", s.Live == nil || pending != nil)
+	say(macAction, "setEnabled:", listen || s.Live.Mode() != link.Idle)
+	if s.Live != nil {
+		title(macAction, p.Action)
+	}
+
 	say(forget, "setEnabled:", s.Paired)
 	if s.Paused {
 		title(pause, "Resume Sharing")
@@ -262,7 +324,7 @@ func tick(_ id, _ objc.SEL, _ id) {
 func action(_ id, _ objc.SEL, sender id) {
 	switch say(sender, "tag") {
 	case 1, 2:
-		if pending != nil {
+		if pending != nil && (!manager.State().Mine || say(sender, "tag") == 2) {
 			pending.Decide(say(sender, "tag") == 1)
 		}
 	case 3:
@@ -280,7 +342,23 @@ func action(_ id, _ objc.SEL, sender id) {
 		if current == 2 || !setLogin(current != 1) {
 			say(cls("SMAppService"), "openSystemSettingsLoginItems")
 		}
+	case 10:
+		switch current.Mode() {
+		case link.Idle:
+			startControl(true)
+		case link.Sending:
+			stopControl()
+		default:
+			if current != nil {
+				current.Abort()
+			}
+		}
+	case 11:
+		if !native.askListen() {
+			warn(exec.Command("/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent").Run())
+		}
 	case 7:
+		stopControl()
 		stopNetwork()
 		select {
 		case <-finished:
@@ -340,10 +418,11 @@ func main() {
 		return
 	}
 	q = initQuartz()
+	initEvents()
 	service = say(cls("SMAppService"), "mainAppService")
 	say(service, "retain")
 	c, err := objc.RegisterClass("EdgeHopActions", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
-		{Cmd: sel("action:"), Fn: action}, {Cmd: sel("refresh:"), Fn: tick},
+		{Cmd: sel("poll:"), Fn: pollControl}, {Cmd: sel("action:"), Fn: action}, {Cmd: sel("refresh:"), Fn: tick},
 		{Cmd: sel("sleepNow:"), Fn: sleepNow}, {Cmd: sel("awake:"), Fn: awake},
 	})
 	if err != nil {
@@ -368,11 +447,15 @@ func main() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	stopNetwork = cancel
-	go func() { defer close(finished); manager.Run(ctx, &input.Receiver{Events: q}) }()
+	go func() {
+		defer close(finished)
+		manager.Run(ctx, link.Endpoint{Receiver: &macReceiver{&input.Receiver{Events: q}}, Mac: true})
+	}()
 	tick(0, 0, 0)
-	if !manager.State().Paired || !q.preflight() {
+	if !manager.State().Paired || !q.preflight() || !native.listen() {
 		show()
 	}
 	say(cls("NSTimer"), "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", 0.35, handler, sel("refresh:"), id(0), true)
+	say(cls("NSTimer"), "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", 0.012, handler, sel("poll:"), id(0), true)
 	say(app, "run")
 }

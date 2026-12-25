@@ -38,6 +38,9 @@ func wait(t *testing.T, condition func() bool) {
 // Real loopback TCP sockets exercise TLS framing, both approval paths,
 // heartbeat expiry and the same stream code as the desktop processes.
 func runPair(t *testing.T, win, mac *Manager, rx Receiver) func() {
+	return duplex(t, win, mac, &simulatedMac{make(chan Frame, 16), make(chan struct{}, 4)}, rx)
+}
+func duplex(t *testing.T, win, mac *Manager, pc, rx Receiver) func() {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -56,7 +59,11 @@ func runPair(t *testing.T, win, mac *Manager, rx Receiver) func() {
 	result := make(chan error, 2)
 	start := func(m *Manager, c net.Conn, r Receiver) {
 		defer c.Close()
-		result <- m.handle(ctx, c, r, m.cfg, m.gen, "test")
+		isMac := r != nil
+		if !isMac {
+			r = pc
+		}
+		result <- m.handle(ctx, c, Endpoint{r, isMac}, m.cfg, m.gen, "test")
 	}
 	go start(win, a, nil)
 	go start(mac, b, rx)
@@ -83,7 +90,7 @@ func TestMutualConsentReconnectAndDrop(t *testing.T) {
 		t.Fatal("codes differ")
 	}
 	w.State().Pending.Decide(true)
-	wait(t, func() bool { return w.State().Pending == nil })
+	wait(t, func() bool { return w.State().Mine && m.State().Theirs })
 	if w.State().Live != nil || m.State().Live != nil || w.State().Paired {
 		t.Fatal("one-sided consent")
 	}
@@ -97,6 +104,9 @@ func TestMutualConsentReconnectAndDrop(t *testing.T) {
 		t.Fatal("display")
 	}
 	for _, f := range []Frame{{Enter, 1399, 90}, {Move, 1, 0}, {Scroll, -120, 0}, {Button, 2, 1}, {Key, 0x41, 1}} {
+		if f.Kind == Move {
+			wait(t, func() bool { return session.Mode() == Sending })
+		}
 		if !session.Send(f) {
 			t.Fatal("could not send")
 		}
@@ -154,7 +164,7 @@ func TestPrivateAddresses(t *testing.T) {
 }
 func TestNoStall(t *testing.T) {
 	s := Session{out: make(chan Frame, 1), stop: make(chan struct{}, 1), done: make(chan struct{})}
-	if !s.Send(Frame{}) || s.Send(Frame{}) || len(s.stop) != 1 {
+	if !s.queue(Frame{}) || s.queue(Frame{}) || len(s.stop) != 1 {
 		t.Fatal("overflow must stop the connection")
 	}
 }
